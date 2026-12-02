@@ -28,6 +28,10 @@ class MainActivity : Activity() {
             setOnClickListener { start() }
         })
         col.addView(Button(this).apply {
+            text = "Activar lectura automática"
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        col.addView(Button(this).apply {
             text = "Detener"
             setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)) }
         })

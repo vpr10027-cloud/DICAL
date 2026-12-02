@@ -61,8 +61,8 @@ class OverlayService : Service() {
                 this.hint = hint
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 setTextColor(Color.BLACK); setHintTextColor(Color.GRAY)
-                if (k == "meta") setText(prefs.getString(k, "8"))
-                if (k == "costo") setText(prefs.getString(k, "3"))
+                if (k == "meta") setText(prefs.getString(k, "20"))
+                if (k == "costo") setText(prefs.getString(k, "6"))
                 addTextChangedListener(object : TextWatcher {
                     override fun afterTextChanged(s: Editable?) {
                         if (k == "meta" || k == "costo") prefs.edit().putString(k, s.toString()).apply()
@@ -101,6 +101,16 @@ class OverlayService : Service() {
             true
         }
         wm.addView(root, lp)
+        Bridge.onOffer = { p: Double, km: Double, rec: Double ->
+            fields["precio"]?.setText(p.toString())
+            fields["km"]?.setText(km.toString())
+            fields["rec"]?.setText(rec.toString())
+        }
+        Bridge.onExpired = {
+            fields["precio"]?.setText("")
+            fields["km"]?.setText("")
+            fields["rec"]?.setText("")
+        }
         calc()
     }
 
@@ -115,7 +125,7 @@ class OverlayService : Service() {
 
     private fun calc() {
         val p = n("precio"); val km = n("km"); val tot = km + n("rec"); val meta = n("meta")
-        if (p <= 0 || km <= 0 || meta <= 0) { result.text = "Escribe precio y km"; return }
+        if (p <= 0 || km <= 0 || meta <= 0) { result.text = "Escribe precio y km"; bubble.text = "$"; bubble.background = oval(Color.parseColor("#1F5EFF")); return }
         val pkm = p / tot; val net = p - n("costo") * tot; val r = pkm / meta
         val (label, color) = when {
             r >= 1.1 -> "ACEPTA" to "#12805C"
@@ -125,9 +135,12 @@ class OverlayService : Service() {
         result.text = "$label\n%.2f por km (%.1f km)\nTe queda %.2f".format(pkm, tot, net)
         result.background = rect(Color.parseColor(color))
         bubble.background = oval(Color.parseColor(color))
+        bubble.text = when (label) { "ACEPTA" -> "SÍ"; "DEPENDE" -> "?"; else -> "NO" }
     }
 
     override fun onDestroy() {
+        Bridge.onOffer = null
+        Bridge.onExpired = null
         if (::root.isInitialized) wm.removeView(root)
         super.onDestroy()
     }
