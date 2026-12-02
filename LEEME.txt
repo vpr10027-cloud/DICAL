@@ -1,0 +1,14 @@
+Calculadora DiDi (burbuja flotante, Android 8+)
+
+1. Instala Android Studio y abre esta carpeta (File > Open).
+2. Espera a que sincronice Gradle.
+3. Conecta tu celular con depuración USB y pulsa Run, o usa Build > Build APK(s) y pasa el APK al celular.
+4. Abre la app, pulsa "Activar burbuja", concede "Mostrar sobre otras apps" y vuelve a pulsar el botón.
+5. Toca la burbuja para abrir la calculadora, arrástrala para moverla. La burbuja cambia de color según el veredicto.
+
+SIN ANDROID STUDIO (APK gratis con GitHub):
+1. Crea una cuenta en github.com y un repositorio nuevo.
+2. Sube TODO el contenido de esta carpeta (incluida la carpeta oculta .github) a la rama main.
+3. Entra a la pestaña Actions, abre "Construir APK" y pulsa Run workflow.
+4. Al terminar (unos 5 minutos), abre la ejecución y descarga DidiCalc-apk. Dentro está app-debug.apk.
+5. Pasa el APK al celular, ábrelo y permite instalar de fuentes desconocidas.
