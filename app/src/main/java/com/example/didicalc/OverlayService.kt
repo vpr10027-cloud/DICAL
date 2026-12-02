@@ -37,7 +37,7 @@ class OverlayService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("didi", "Calculadora", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, Notification.Builder(this, "didi")
-            .setSmallIcon(android.R.drawable.ic_menu_calendar)
+            .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
             .setContentTitle("Calculadora DiDi activa").build())
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
