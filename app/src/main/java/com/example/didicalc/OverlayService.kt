@@ -24,6 +24,7 @@ class OverlayService : Service() {
     private lateinit var bubble: TextView
     private lateinit var panel: LinearLayout
     private lateinit var result: TextView
+    private lateinit var dbg: TextView
     private val fields = mutableMapOf<String, EditText>()
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -79,6 +80,11 @@ class OverlayService : Service() {
             background = rect(Color.GRAY); text = "Escribe precio y km"
         }
         panel.addView(result)
+        dbg = TextView(this).apply {
+            textSize = 11f; setTextColor(Color.DKGRAY); setPadding(0, dp(6), 0, 0)
+            text = if (Bridge.connected) "Lectura activa." else "Lectura NO activa: actívala en Accesibilidad."
+        }
+        panel.addView(dbg)
 
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(bubble); addView(panel) }
         lp = WindowManager.LayoutParams(
@@ -106,6 +112,7 @@ class OverlayService : Service() {
             fields["km"]?.setText(km.toString())
             fields["rec"]?.setText(rec.toString())
         }
+        Bridge.onDebug = { m: String -> dbg.text = m }
         Bridge.onExpired = {
             fields["precio"]?.setText("")
             fields["km"]?.setText("")
@@ -141,6 +148,7 @@ class OverlayService : Service() {
     override fun onDestroy() {
         Bridge.onOffer = null
         Bridge.onExpired = null
+        Bridge.onDebug = null
         if (::root.isInitialized) wm.removeView(root)
         super.onDestroy()
     }
