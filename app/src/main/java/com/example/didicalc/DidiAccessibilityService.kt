@@ -6,6 +6,9 @@ import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -33,15 +36,26 @@ class DidiAccessibilityService : AccessibilityService() {
     private var misses = 0
     private var baseMsg = ""
     private var ocrMsg = "aún no"
+    private val handler = Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            val pm = getSystemService(PowerManager::class.java)
+            if (Bridge.connected && pm != null && pm.isInteractive) scan("reloj")
+            handler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         Bridge.connected = true
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, 1000)
         Bridge.onDebug?.invoke("Lectura activa. Abre una oferta de DiDi.")
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         Bridge.connected = false
+        handler.removeCallbacks(tick)
         return super.onUnbind(intent)
     }
 
@@ -52,8 +66,13 @@ class DidiAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         val pkg = e?.packageName?.toString() ?: return
         if (pkg == packageName) return
+        scan(pkg)
+    }
+
+    private fun scan(pkg: String) {
+        if (Bridge.onOffer == null) return
         val now = System.currentTimeMillis()
-        if (now - lastRun < 600) return
+        if (now - lastRun < 300) return
         lastRun = now
 
         // Lee el texto de TODAS las ventanas (incluye la oferta emergente sobre otras apps)
@@ -124,7 +143,7 @@ class DidiAccessibilityService : AccessibilityService() {
         }
         if (ocrBusy) return
         val now = System.currentTimeMillis()
-        if (now - lastOcr < 3000) return
+        if (now - lastOcr < 1000) return
         lastOcr = now
         ocrBusy = true
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {

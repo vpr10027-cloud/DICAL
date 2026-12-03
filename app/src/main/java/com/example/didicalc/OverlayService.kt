@@ -124,7 +124,7 @@ class OverlayService : Service() {
     private fun toggle() {
         val open = panel.visibility != View.VISIBLE
         panel.visibility = if (open) View.VISIBLE else View.GONE
-        lp.flags = if (open) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        lp.flags = if (open) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         wm.updateViewLayout(root, lp)
     }
 
