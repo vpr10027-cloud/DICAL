@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService.ScreenshotResult
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
@@ -21,6 +23,7 @@ object Bridge {
     @Volatile var onOffer: ((Double, Double, Double, Int) -> Unit)? = null
     @Volatile var onExpired: (() -> Unit)? = null
     @Volatile var onDebug: ((String) -> Unit)? = null
+    @Volatile var overlayRectProvider: (() -> Rect?)? = null
     @Volatile var connected = false
 }
 
@@ -38,6 +41,8 @@ class DidiAccessibilityService : AccessibilityService() {
     private var misses = 0
     private var baseMsg = ""
     private var ocrMsg = "aún no"
+    private var didiWindowId = -1
+    private var windowFails = 0
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -82,6 +87,7 @@ class DidiAccessibilityService : AccessibilityService() {
         val parts = mutableListOf<String>()
         var hidden = 0
         var didiPresent = false
+        didiWindowId = -1
         try {
             for (w in windows) {
                 val r = w.root
@@ -91,7 +97,10 @@ class DidiAccessibilityService : AccessibilityService() {
                 }
                 val wp = r.packageName?.toString() ?: "?"
                 if (wp == packageName) continue
-                if (wp.contains("didi", ignoreCase = true) || wp.contains("xiaojuke", ignoreCase = true)) didiPresent = true
+                if (wp.contains("didi", ignoreCase = true) || wp.contains("xiaojuke", ignoreCase = true)) {
+                    didiPresent = true
+                    if (didiWindowId == -1) didiWindowId = w.id
+                }
                 val sb = StringBuilder()
                 collect(r, sb, 0)
                 parts.add(wp + ":" + sb.length)
@@ -156,35 +165,48 @@ class DidiAccessibilityService : AccessibilityService() {
         if (now - lastOcr < 1000) return
         lastOcr = now
         ocrBusy = true
-        takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-            override fun onSuccess(result: ScreenshotResult) {
-                val hb = result.hardwareBuffer
-                val bmp = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
-                hb.close()
-                if (bmp == null) {
-                    ocrBusy = false
-                    ocrMsg = "no pude crear la imagen"
-                    pushDebug()
-                    return
-                }
-                recognizer.process(InputImage.fromBitmap(bmp, 0))
-                    .addOnSuccessListener { t ->
-                        ocrBusy = false
-                        handleOcr(t.text)
-                    }
-                    .addOnFailureListener { ex ->
-                        ocrBusy = false
-                        ocrMsg = "error al leer: " + (ex.message ?: "").take(40)
-                        pushDebug()
-                    }
-            }
+        val wid = didiWindowId
+        if (Build.VERSION.SDK_INT >= 34 && wid != -1 && windowFails < 3) {
+            // Captura solo la ventana de DiDi: así no se lee la propia burbuja
+            takeScreenshotOfWindow(wid, mainExecutor, makeCallback(true))
+        } else {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, makeCallback(false))
+        }
+    }
 
-            override fun onFailure(errorCode: Int) {
+    private fun makeCallback(windowMode: Boolean): TakeScreenshotCallback = object : TakeScreenshotCallback {
+        override fun onSuccess(result: ScreenshotResult) {
+            val hb = result.hardwareBuffer
+            val bmp = Bitmap.wrapHardwareBuffer(hb, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+            hb.close()
+            if (bmp == null) {
                 ocrBusy = false
-                ocrMsg = "la captura falló (código " + errorCode + ")"
+                ocrMsg = "no pude crear la imagen"
                 pushDebug()
+                return
             }
-        })
+            recognizer.process(InputImage.fromBitmap(bmp, 0))
+                .addOnSuccessListener { t ->
+                    ocrBusy = false
+                    handleOcr(if (windowMode) t.text else filteredText(t))
+                }
+                .addOnFailureListener { ex ->
+                    ocrBusy = false
+                    ocrMsg = "error al leer: " + (ex.message ?: "").take(40)
+                    pushDebug()
+                }
+        }
+
+        override fun onFailure(errorCode: Int) {
+            if (windowMode) {
+                windowFails++
+                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, makeCallback(false))
+                return
+            }
+            ocrBusy = false
+            ocrMsg = "la captura falló, código " + errorCode
+            pushDebug()
+        }
     }
 
     private fun handleOcr(text: String) {
@@ -192,13 +214,36 @@ class DidiAccessibilityService : AccessibilityService() {
         if (offers.isNotEmpty()) {
             handleOffers(offers)
             val b = offers.maxByOrNull { it.price / (it.trip + it.pickup) }
-            ocrMsg = offers.size.toString() + " oferta(s)" + (if (b != null)
-                ": mejor " + b.price + " | viaje " + b.trip + " km | recogida " + b.pickup + " km" else "")
+            ocrMsg = offers.size.toString() + " ofertas" + (if (b != null)
+                ", mejor " + b.price + " | viaje " + b.trip + " km | recogida " + b.pickup + " km" else "")
         } else {
             noOffer()
-            ocrMsg = "sin oferta (" + text.length + " car.): " + text.replace('\n', ' ').take(60)
+            val snip = text.replace('\n', ' ').replace('(', ' ').replace('[', ' ').replace('{', ' ').take(60)
+            ocrMsg = "sin oferta, " + text.length + " car.: " + snip
         }
         pushDebug()
+    }
+
+    // En captura de pantalla completa, quita lo que quede debajo de nuestra propia
+    // burbuja o panel, para que la app nunca se lea a sí misma.
+    private fun filteredText(t: Text): String {
+        val mine = Bridge.overlayRectProvider?.invoke()
+        val sb = StringBuilder()
+        for (block in t.textBlocks) {
+            for (line in block.lines) {
+                val bb = line.boundingBox
+                if (mine != null && bb != null) {
+                    val inter = Rect()
+                    if (inter.setIntersect(mine, bb)) {
+                        val a = inter.width().toLong() * inter.height()
+                        val la = bb.width().toLong() * bb.height()
+                        if (la > 0 && a * 2 > la) continue
+                    }
+                }
+                sb.append(line.text).append('\n')
+            }
+        }
+        return sb.toString()
     }
 
     private fun toKm(v: String, unit: String): Double? {
