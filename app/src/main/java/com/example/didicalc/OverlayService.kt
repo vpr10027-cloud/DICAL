@@ -26,6 +26,7 @@ class OverlayService : Service() {
     private lateinit var result: TextView
     private lateinit var dbg: TextView
     private val fields = mutableMapOf<String, EditText>()
+    private var offerCount = 1
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun oval(c: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c) }
@@ -107,13 +108,15 @@ class OverlayService : Service() {
             true
         }
         wm.addView(root, lp)
-        Bridge.onOffer = { p: Double, km: Double, rec: Double ->
+        Bridge.onOffer = { p: Double, km: Double, rec: Double, n: Int ->
+            offerCount = n
             fields["precio"]?.setText(p.toString())
             fields["km"]?.setText(km.toString())
             fields["rec"]?.setText(rec.toString())
         }
         Bridge.onDebug = { m: String -> dbg.text = m }
         Bridge.onExpired = {
+            offerCount = 1
             fields["precio"]?.setText("")
             fields["km"]?.setText("")
             fields["rec"]?.setText("")
@@ -139,7 +142,8 @@ class OverlayService : Service() {
             r >= 0.9 -> "DEPENDE" to "#B86E00"
             else -> "RECHÁZALO" to "#C32F3B"
         }
-        result.text = "$label\n%.2f por km (%.1f km)\nTe queda %.2f".format(pkm, tot, net)
+        result.text = "$label\n%.2f por km (%.1f km)\nTe queda %.2f\nPara tu meta pide %.0f".format(pkm, tot, net, meta * tot) +
+            (if (offerCount > 1) "\nMejor de $offerCount ofertas" else "")
         result.background = rect(Color.parseColor(color))
         bubble.background = oval(Color.parseColor(color))
         bubble.text = when (label) { "ACEPTA" -> "SÍ"; "DEPENDE" -> "?"; else -> "NO" }
