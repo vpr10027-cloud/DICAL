@@ -30,6 +30,9 @@ class DidiAccessibilityService : AccessibilityService() {
     private var lastRun = 0L
     private var lastOcr = 0L
     private var ocrBusy = false
+    private var misses = 0
+    private var baseMsg = ""
+    private var ocrMsg = "aún no"
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -42,6 +45,10 @@ class DidiAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
+    private fun pushDebug() {
+        Bridge.onDebug?.invoke(baseMsg + " | OCR: " + ocrMsg)
+    }
+
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         val pkg = e?.packageName?.toString() ?: return
         if (pkg == packageName) return
@@ -51,12 +58,20 @@ class DidiAccessibilityService : AccessibilityService() {
 
         // Lee el texto de TODAS las ventanas (incluye la oferta emergente sobre otras apps)
         val texts = mutableListOf<String>()
+        val parts = mutableListOf<String>()
+        var hidden = 0
         try {
             for (w in windows) {
-                val r = w.root ?: continue
-                if (r.packageName?.toString() == packageName) continue
+                val r = w.root
+                if (r == null) {
+                    hidden++
+                    continue
+                }
+                val wp = r.packageName?.toString() ?: "?"
+                if (wp == packageName) continue
                 val sb = StringBuilder()
                 collect(r, sb, 0)
+                parts.add(wp + ":" + sb.length)
                 if (sb.isNotEmpty()) texts.add(sb.toString())
             }
         } catch (ex: Exception) {
@@ -75,25 +90,25 @@ class DidiAccessibilityService : AccessibilityService() {
             found = parse(t)
             if (found != null) break
         }
-        val chars = texts.sumOf { it.length }
         val hasBtn = texts.any { btnRe.containsMatchIn(it) }
         val kmN = texts.sumOf { kmRe.findAll(it).count() }
-        Bridge.onDebug?.invoke("App: $pkg | texto: $chars | Aceptar: ${if (hasBtn) "sí" else "no"} | km: $kmN")
+        baseMsg = "Ventanas: " + parts.joinToString(", ") + " | ocultas: " + hidden +
+            " | evento: " + pkg + " | botón: " + (if (hasBtn) "sí" else "no") + " | km: " + kmN
+        pushDebug()
 
         if (found != null) {
+            misses = 0
             emit(found)
             return
         }
         if (texts.any { it.contains("venci", ignoreCase = true) }) {
             last = ""
             Bridge.onExpired?.invoke()
+            return
         }
-        // Si DiDi casi no entrega texto (o el botón sale sin datos), se lee la pantalla como imagen
-        if (isDidi(pkg) && (chars < 40 || hasBtn)) ocrFallback()
+        // DiDi no entrega el texto de la oferta: se lee la pantalla como imagen
+        ocrFallback()
     }
-
-    private fun isDidi(pkg: String) =
-        pkg.contains("didi", ignoreCase = true) || pkg.contains("xiaojuke", ignoreCase = true)
 
     private fun emit(o: DoubleArray) {
         val key = "${o[0]}|${o[1]}|${o[2]}"
@@ -103,9 +118,13 @@ class DidiAccessibilityService : AccessibilityService() {
     }
 
     private fun ocrFallback() {
-        if (Build.VERSION.SDK_INT < 30 || ocrBusy) return
+        if (Build.VERSION.SDK_INT < 30) {
+            ocrMsg = "requiere Android 11 o más"
+            return
+        }
+        if (ocrBusy) return
         val now = System.currentTimeMillis()
-        if (now - lastOcr < 2500) return
+        if (now - lastOcr < 3000) return
         lastOcr = now
         ocrBusy = true
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
@@ -115,6 +134,8 @@ class DidiAccessibilityService : AccessibilityService() {
                 hb.close()
                 if (bmp == null) {
                     ocrBusy = false
+                    ocrMsg = "no pude crear la imagen"
+                    pushDebug()
                     return
                 }
                 recognizer.process(InputImage.fromBitmap(bmp, 0))
@@ -122,13 +143,17 @@ class DidiAccessibilityService : AccessibilityService() {
                         ocrBusy = false
                         handleOcr(t.text)
                     }
-                    .addOnFailureListener {
+                    .addOnFailureListener { ex ->
                         ocrBusy = false
+                        ocrMsg = "error al leer: " + (ex.message ?: "").take(40)
+                        pushDebug()
                     }
             }
 
             override fun onFailure(errorCode: Int) {
                 ocrBusy = false
+                ocrMsg = "la captura falló (código " + errorCode + ")"
+                pushDebug()
             }
         })
     }
@@ -136,11 +161,18 @@ class DidiAccessibilityService : AccessibilityService() {
     private fun handleOcr(text: String) {
         val o = parse(text)
         if (o != null) {
+            misses = 0
             emit(o)
-            Bridge.onDebug?.invoke("OCR: oferta leída")
+            ocrMsg = "oferta leída: " + o[0] + " | viaje " + o[1] + " km | recogida " + o[2] + " km"
         } else {
-            Bridge.onDebug?.invoke("OCR leyó ${text.length} caracteres, sin oferta")
+            misses++
+            if (misses >= 2 && last.isNotEmpty()) {
+                last = ""
+                Bridge.onExpired?.invoke()
+            }
+            ocrMsg = "sin oferta (" + text.length + " car.): " + text.replace('\n', ' ').take(60)
         }
+        pushDebug()
     }
 
     private fun toKm(v: String, unit: String): Double? {
